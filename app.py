@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 # =====================
-# CẤU HÌNH TRANG
+# CONFIG
 # =====================
 st.set_page_config(
     page_title="Economic Dashboard",
@@ -22,8 +22,10 @@ st.sidebar.header("⚙️ Điều khiển")
 
 if st.sidebar.button("🔄 Cập nhật tin tức mới"):
     with st.spinner("Đang cập nhật tin tức..."):
-        result = subprocess.run(
-            [sys.executable, "update_news.py"],
+
+        # 1️⃣ collecting_news.py
+        collect = subprocess.run(
+            [sys.executable, "collecting_news.py"],
             cwd=BASE_DIR,
             capture_output=True,
             text=True,
@@ -31,28 +33,36 @@ if st.sidebar.button("🔄 Cập nhật tin tức mới"):
             errors="ignore"
         )
 
-        if result.returncode != 0:
-            st.error("Cập nhật thất bại")
-            st.code(result.stderr)
-        else:
-            st.success("✅ Đã cập nhật xong!")
+        if collect.returncode != 0:
+            st.error("❌ collecting_news.py bị lỗi")
+            st.code(collect.stderr)
+            st.stop()
+
+        # 2️⃣ sentiment_analysis.py
+        sentiment = subprocess.run(
+            [sys.executable, "sentiment_analysis.py"],
+            cwd=BASE_DIR,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore"
+        )
+
+        if sentiment.returncode != 0:
+            st.error("❌ sentiment_analysis.py bị lỗi")
+            st.code(sentiment.stderr)
+            st.stop()
+
+        st.success("✅ Đã cập nhật xong!")
 
     st.rerun()
 
 # =====================
-# TIÊU ĐỀ
-# =====================
-st.title("📊 Dashboard Tin tức Kinh tế")
-
-# =====================
-# ĐƯỜNG DẪN FILE
+# LOAD DATA
 # =====================
 NEWS_PATH = os.path.join(BASE_DIR, "sentiment_news.json")
 SECTOR_PATH = os.path.join(BASE_DIR, "sector_sentiment_summary.json")
 
-# =====================
-# LOAD JSON
-# =====================
 def load_json(path):
     if not os.path.exists(path):
         return []
@@ -70,47 +80,41 @@ df_sector = (
 )
 
 # =====================
-# CHIA CỘT
+# UI
 # =====================
+st.title("📊 Dashboard Tin tức Kinh tế")
+
 left_col, right_col = st.columns([2, 1])
 
 # =====================
-# BÊN TRÁI: TIN TỨC
+# LEFT: NEWS
 # =====================
 with left_col:
     st.subheader("📰 Tin tức kinh tế")
 
     if df_news.empty:
-        st.info("Chưa có dữ liệu tin tức.")
+        st.info("Chưa có dữ liệu.")
     else:
-        # Lọc ngành
-        if "sector" in df_news.columns:
-            sector_filter = st.selectbox(
-                "Lọc theo ngành",
-                ["all"] + sorted(df_news["sector"].dropna().unique().tolist())
-            )
-            df_show = (
-                df_news[df_news["sector"] == sector_filter]
-                if sector_filter != "all"
-                else df_news
-            )
-        else:
-            df_show = df_news
+        sector_filter = st.selectbox(
+            "Lọc theo ngành",
+            ["all"] + sorted(df_news["sector"].dropna().unique())
+        )
+
+        df_show = (
+            df_news if sector_filter == "all"
+            else df_news[df_news["sector"] == sector_filter]
+        )
 
         for _, row in df_show.iterrows():
-            title = row.get("title", "Không có tiêu đề")
-            link = row.get("link", "#")
-            sector = row.get("sector", "other")
-            label = row.get("sentiment_label", "neutral")
-
-            sentiment = row.get("sentiment", {})
-            score = sentiment.get("compound", 0) if isinstance(sentiment, dict) else 0
-
-            st.markdown(f"**{title}**")
-            st.caption(f"Ngành: {sector}")
-
+            st.markdown(f"**{row['title']}**")
+            st.caption(f"Ngành: {row['sector']}")
+            link = row.get("url") or row.get("link") or "#"
             if link != "#":
                 st.markdown(f"[🔗 Đọc bài]({link})")
+
+    
+            label = row["sentiment_label"]
+            score = row["sentiment"]["compound"]
 
             if label == "positive":
                 st.success(f"Tích cực ({score:.2f})")
@@ -122,20 +126,15 @@ with left_col:
             st.divider()
 
 # =====================
-# BÊN PHẢI: PHÂN TÍCH
+# RIGHT: ANALYTICS
 # =====================
 with right_col:
     st.subheader("📈 Phân tích cảm xúc")
 
-    if not df_news.empty and "sentiment_label" in df_news.columns:
-        st.markdown("**Tổng quan toàn bộ tin**")
-        sentiment_count = df_news["sentiment_label"].value_counts()
-        st.bar_chart(sentiment_count)
+    if not df_news.empty:
+        st.markdown("**Tổng quan cảm xúc**")
+        st.bar_chart(df_news["sentiment_label"].value_counts())
 
     if not df_sector.empty:
-        st.markdown("**Sentiment theo ngành**")
-        st.dataframe(df_sector)
-
-        required_cols = ["positive", "neutral", "negative"]
-        if all(col in df_sector.columns for col in required_cols):
-            st.bar_chart(df_sector[required_cols])
+        st.markdown("**Theo ngành**")
+        st.bar_chart(df_sector[["positive", "neutral", "negative"]])
